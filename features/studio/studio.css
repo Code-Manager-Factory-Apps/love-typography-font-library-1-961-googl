@@ -79,3 +79,33 @@
   #studio .studio-export-label { font-size: 9px; }
   #studio .studio-export button { padding: 9px; }
 }
+#studio .studio-sheet { touch-action: none; }
+#studio .studio-drag-handle { position: absolute; z-index: 2; right: 12px; top: 12px; border: 1px solid #15151355; padding: 6px 9px; color: var(--ink); background: #f6f5efdc; font: inherit; font-size: 10px; cursor: grab; touch-action: none; }
+#studio .studio-drag-handle:active { cursor: grabbing; }
+#studio .studio-font-error, #studio .studio-loading { position: absolute; z-index: 3; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 20px; background: #f6f5eff2; text-align: center; }
+#studio .studio-font-error span { max-width: 440px; font-size: 12px; }
+#studio .studio-font-error button { border: 1px solid var(--ink); padding: 8px 12px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+#studio .studio-loading { z-index: 2; inset: auto auto 12px 12px; padding: 7px 10px; background: #f6f5efed; font-size: 11px; }
+#studio .studio-side-switch { grid-column: 1 / -1; display: flex; gap: 7px; }
+#studio .studio-side-switch button { flex: 1; min-height: 40px; border: 1px solid var(--rule); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+#studio .studio-side-switch button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: white; }
+#studio .studio-settings > .font-picker { grid-column: 1 / -1; }
+#studio .studio-settings > .font-picker .font-picker-trigger { width: 100%; }
+#studio .studio-direction { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(100px, 1fr) auto; gap: 12px; align-items: center; border-top: 1px solid var(--rule); padding-top: 15px; }
+#studio .studio-direction-heading { display: flex; align-items: center; justify-content: space-between; grid-column: 1 / -1; font-size: 12px; font-weight: 700; }
+#studio .studio-direction-heading button, #studio .studio-offset-nudges button { border: 0; padding: 4px; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+#studio .studio-direction-dial { position: relative; width: min(100%, 150px); aspect-ratio: 1; border: 1px solid var(--rule); border-radius: 50%; }
+#studio .studio-direction-dial::before { content: ''; position: absolute; left: 50%; top: 50%; width: 2px; height: 38%; background: var(--accent); transform-origin: 50% 100%; transform: translate(-50%, -100%) rotate(var(--needle-angle, 0deg)); }
+#studio .studio-direction-dial button { position: absolute; left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px; border: 0; border-radius: 50%; color: var(--ink); background: var(--paper); font: inherit; cursor: pointer; transform: rotate(var(--dial-angle)) translateY(-57px) rotate(calc(-1 * var(--dial-angle))); }
+#studio .studio-direction-dial button[aria-pressed="true"] { color: white; background: var(--accent); font-weight: 700; }
+#studio .studio-nudges { display: grid; grid-template-columns: repeat(3, 32px); gap: 3px; justify-content: center; }
+#studio .studio-nudges button { min-width: 32px; min-height: 32px; border: 1px solid var(--rule); color: var(--ink); background: transparent; font: inherit; cursor: pointer; }
+#studio .studio-nudges button:first-child { grid-column: 2; }
+#studio .studio-offset-nudges { grid-column: 1 / -1; text-align: right; }
+#studio .studio-personal-note { grid-column: 1 / -1; margin: -8px 0 0; color: #696960; font-size: 10px; line-height: 1.5; }
+#studio .studio-glyph-grid[dir="rtl"] { direction: rtl; }
+@media (max-width: 520px) {
+  #studio .studio-direction { grid-template-columns: minmax(96px, 1fr) auto; gap: 9px; }
+  #studio .studio-direction-dial { width: min(100%, 126px); }
+  #studio .studio-direction-dial button { transform: rotate(var(--dial-angle)) translateY(-47px) rotate(calc(-1 * var(--dial-angle))); }
+}
