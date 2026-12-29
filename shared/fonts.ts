@@ -1,133 +1,107 @@
-export type FontEntry = {
-  id: string;
-  name: string;
-  weights: number[];
-  url: string;
-  licenseUrl: string;
-};
+import { bundled, extras } from './bundled.ts';
+import { google, type Entry } from './catalog.ts';
+import {
+  detectFontFormat,
+  evictFontCache,
+  getOrFetchCss,
+  getOrFetchFontBytes,
+  type CachedFaceDescriptor,
+} from './fontCache.ts';
+import { addLocal, deleteLocal, listLocal, readLocal } from './local.ts';
+
+export type { Entry } from './catalog.ts';
 
 export type LoadedFont = {
   family: string;
-  dataUrl: string;
+  css: string;
+  weight: number;
+  style: string;
+  dataUrl?: string;
 };
 
-const OFL_URL = 'https://openfontlicense.org';
-const APACHE_URL = 'https://www.apache.org/licenses/LICENSE-2.0';
-const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+type RegisteredFacePart = {
+  weightDesc: string;
+  style: 'normal' | 'italic';
+  unicodeRange?: string;
+  dataUri: string;
+  format: string;
+  fontFace?: FontFace;
+};
 
-export const fonts: FontEntry[] = [
-  // Sans-serif
-  {
-    id: 'Inter',
-    name: 'Inter',
-    weights: [400, 600, 700],
-    url: 'https://fonts.google.com/specimen/Inter',
-    licenseUrl: OFL_URL,
-  },
-  {
-    id: 'Source Sans 3',
-    name: 'Source Sans 3',
-    weights: [400, 600, 700],
-    url: 'https://fonts.google.com/specimen/Source+Sans+3',
-    licenseUrl: OFL_URL,
-  },
-  {
-    id: 'Space Grotesk',
-    name: 'Space Grotesk',
-    weights: [400, 500, 700],
-    url: 'https://fonts.google.com/specimen/Space+Grotesk',
-    licenseUrl: OFL_URL,
-  },
-  {
-    id: 'Work Sans',
-    name: 'Work Sans',
-    weights: [400, 500, 700],
-    url: 'https://fonts.google.com/specimen/Work+Sans',
-    licenseUrl: OFL_URL,
-  },
-  // Serif
-  {
-    id: 'Playfair Display',
-    name: 'Playfair Display',
-    weights: [400, 600, 700],
-    url: 'https://fonts.google.com/specimen/Playfair+Display',
-    licenseUrl: OFL_URL,
-  },
-  {
-    id: 'Libre Baskerville',
-    name: 'Libre Baskerville',
-    weights: [400, 700],
-    url: 'https://fonts.google.com/specimen/Libre+Baskerville',
-    licenseUrl: OFL_URL,
-  },
-  {
-    id: 'DM Serif Display',
-    name: 'DM Serif Display',
-    weights: [400],
-    url: 'https://fonts.google.com/specimen/DM+Serif+Display',
-    licenseUrl: OFL_URL,
-  },
-  {
-    id: 'Lora',
-    name: 'Lora',
-    weights: [400, 600, 700],
-    url: 'https://fonts.google.com/specimen/Lora',
-    licenseUrl: OFL_URL,
-  },
-  // Slab Serif
-  {
-    id: 'Roboto Slab',
-    name: 'Roboto Slab',
-    weights: [400, 700],
-    url: 'https://fonts.google.com/specimen/Roboto+Slab',
-    licenseUrl: APACHE_URL,
-  },
-  {
-    id: 'Arvo',
-    name: 'Arvo',
-    weights: [400, 700],
-    url: 'https://fonts.google.com/specimen/Arvo',
-    licenseUrl: OFL_URL,
-  },
-  // Monospace
-  {
-    id: 'IBM Plex Mono',
-    name: 'IBM Plex Mono',
-    weights: [400, 600, 700],
-    url: 'https://fonts.google.com/specimen/IBM+Plex+Mono',
-    licenseUrl: OFL_URL,
-  },
-  {
-    id: 'Space Mono',
-    name: 'Space Mono',
-    weights: [400, 700],
-    url: 'https://fonts.google.com/specimen/Space+Mono',
-    licenseUrl: OFL_URL,
-  },
-];
+type FontSlot = {
+  alias: string;
+  parts: Map<string, RegisteredFacePart>;
+  pendingParts: Map<string, Promise<RegisteredFacePart>>;
+};
 
-const fontCache = new Map<string, Promise<LoadedFont>>();
-let aliasCounter = 0;
-let localCounter = 0;
-
-function makeSafeAlias(id: string, weight: number): string {
-  const slug = id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'font';
-  aliasCounter += 1;
-  return `typolab-${slug}-${weight}-${aliasCounter}`;
+const baseEntries: Entry[] = [];
+const baseEntriesById = new Map<string, Entry>();
+for (const entry of [...extras, ...google]) {
+  if (!baseEntriesById.has(entry.id)) {
+    baseEntriesById.set(entry.id, entry);
+    baseEntries.push(entry);
+  }
 }
 
-function resolveWeight(entry: FontEntry, requested: number): number {
-  if (entry.weights.includes(requested)) return requested;
-  let best = entry.weights[0];
-  let bestDiff = Math.abs(best - requested);
-  for (const w of entry.weights) {
-    const diff = Math.abs(w - requested);
-    if (diff < bestDiff) {
-      best = w;
-      bestDiff = diff;
-    }
+let localEntries: Entry[] = [];
+export const fonts: Entry[] = [...baseEntries];
+let snapshot: Entry[] = [...fonts];
+
+const listeners = new Set<() => void>();
+const slots = new Map<string, FontSlot>();
+const registeredFacesById = new Map<string, Set<FontFace>>();
+let aliasCounter = 0;
+
+function syncCatalog(): void {
+  fonts.splice(0, fonts.length, ...localEntries, ...baseEntries);
+  snapshot = [...fonts];
+}
+
+function notify(): void {
+  for (const listener of [...listeners]) {
+    listener();
   }
-  return best;
+}
+
+export const ready: Promise<void> = (async () => {
+  try {
+    localEntries = await listLocal();
+    syncCatalog();
+    notify();
+  } catch {
+    // Keep seeded catalog usable when IndexedDB is unavailable or blocked.
+  }
+})();
+
+export function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+export function getFonts(): Entry[] {
+  return snapshot;
+}
+
+function makeSafeAlias(id: string, weight: number, style: string): string {
+  const slug = id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'font';
+  aliasCounter += 1;
+  return `typolab-${slug}-${weight}-${style}-${aliasCounter}`;
+}
+
+function getSlot(fontId: string, weight: number, style: 'normal' | 'italic'): FontSlot {
+  const key = `${fontId}::${weight}::${style}`;
+  let slot = slots.get(key);
+  if (!slot) {
+    slot = {
+      alias: makeSafeAlias(fontId, weight, style),
+      parts: new Map(),
+      pendingParts: new Map(),
+    };
+    slots.set(key, slot);
+  }
+  return slot;
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -140,121 +114,440 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-function extractLatinWoff2Url(cssText: string): string {
-  const latinBlock = /\/\*\s*latin\s*\*\/\s*@font-face\s*\{([^}]*)\}/i.exec(cssText);
-  const blockBody = latinBlock ? latinBlock[1] : cssText;
-  const srcMatch = /src:\s*url\((['"]?)([^)'"]+\.woff2[^)'"]*)\1\)/i.exec(blockBody)
-    || /src:\s*url\((['"]?)([^)'"]+)\1\)/i.exec(blockBody);
-  if (!srcMatch?.[2]) {
-    throw new Error('Could not locate a Latin WOFF2 font URL in Google Fonts stylesheet.');
-  }
-  return srcMatch[2];
+function formatWeightDesc(range: [number, number]): string {
+  return range[0] === range[1] ? String(range[0]) : `${range[0]} ${range[1]}`;
 }
 
-async function registerFontFace(alias: string, buffer: ArrayBuffer, weight = 400): Promise<void> {
+function buildCssRule(alias: string, part: RegisteredFacePart): string {
+  const rangeLine = part.unicodeRange ? ` unicode-range: ${part.unicodeRange};` : '';
+  return `@font-face { font-family: '${alias}'; font-style: ${part.style}; font-weight: ${part.weightDesc};${rangeLine} src: url('${part.dataUri}') format('${part.format}'); }`;
+}
+
+async function registerFace(
+  fontId: string,
+  alias: string,
+  buffer: ArrayBuffer,
+  weightDesc: string,
+  style: 'normal' | 'italic',
+  unicodeRange?: string,
+): Promise<FontFace | undefined> {
   if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) {
-    return;
+    return undefined;
   }
-  const face = new FontFace(alias, buffer, { weight: String(weight) });
+  const descriptors: FontFaceDescriptors = {
+    weight: weightDesc,
+    style,
+  };
+  if (unicodeRange) {
+    descriptors.unicodeRange = unicodeRange;
+  }
+  const face = new FontFace(alias, buffer.slice(0), descriptors);
   await face.load();
   document.fonts.add(face);
+  let tracked = registeredFacesById.get(fontId);
+  if (!tracked) {
+    tracked = new Set();
+    registeredFacesById.set(fontId, tracked);
+  }
+  tracked.add(face);
+  return face;
 }
 
-function detectFontMime(bytes: Uint8Array): 'font/woff2' | 'font/otf' | 'font/ttf' | null {
-  if (bytes.length < 12) return null;
-  const tag = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
-  if (tag === 'wOF2') return 'font/woff2';
-  if (tag === 'OTTO') return 'font/otf';
-  if (
-    (bytes[0] === 0x00 && bytes[1] === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00)
-    || tag === 'true'
-  ) {
-    return 'font/ttf';
+async function awaitDocumentFontsLoad(
+  alias: string,
+  weight: number,
+  style: 'normal' | 'italic',
+  text: string,
+): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts || typeof document.fonts.load !== 'function') {
+    return;
   }
-  return null;
+  const prefix = style === 'italic' ? 'italic ' : '';
+  await document.fonts.load(`${prefix}${weight} 16px "${alias}"`, text || 'Aa');
 }
 
-export function loadFont(id: string, weight: number): Promise<LoadedFont> {
-  const entry = fonts.find((f) => f.id === id);
-  if (!entry) {
-    return Promise.reject(new Error(`Unknown font "${id}".`));
+function parseUnicodeRange(raw: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  for (const token of raw.split(',')) {
+    const cleaned = token.trim().toUpperCase();
+    if (!cleaned.startsWith('U+')) continue;
+    const body = cleaned.slice(2);
+    if (body.includes('?')) {
+      const start = Number.parseInt(body.replaceAll('?', '0'), 16);
+      const end = Number.parseInt(body.replaceAll('?', 'F'), 16);
+      if (Number.isFinite(start) && Number.isFinite(end)) ranges.push([start, end]);
+    } else if (body.includes('-')) {
+      const [a, b] = body.split('-', 2);
+      const start = Number.parseInt(a, 16);
+      const end = Number.parseInt(b, 16);
+      if (Number.isFinite(start) && Number.isFinite(end)) ranges.push([start, end]);
+    } else {
+      const point = Number.parseInt(body, 16);
+      if (Number.isFinite(point)) ranges.push([point, point]);
+    }
+  }
+  return ranges;
+}
+
+function parseCssFaces(cssText: string): CachedFaceDescriptor[] {
+  const faces: CachedFaceDescriptor[] = [];
+  const blockRegex = /@font-face\s*\{([^}]*)\}/gi;
+  let match: RegExpExecArray | null;
+  while ((match = blockRegex.exec(cssText)) !== null) {
+    const body = match[1];
+    const srcMatch = /src:\s*[^;]*url\((['"]?)([^)'"]+\.woff2[^)'"]*)\1\)/i.exec(body)
+      || /src:\s*[^;]*url\((['"]?)([^)'"]+)\1\)/i.exec(body);
+    if (!srcMatch?.[2]) continue;
+
+    const styleMatch = /font-style:\s*(normal|italic)/i.exec(body);
+    const faceStyle: 'normal' | 'italic' = styleMatch?.[1]?.toLowerCase() === 'italic' ? 'italic' : 'normal';
+
+    const weightMatch = /font-weight:\s*(\d+)(?:\s+(\d+))?/i.exec(body);
+    const w1 = weightMatch ? Number.parseInt(weightMatch[1], 10) : 400;
+    const w2 = weightMatch?.[2] ? Number.parseInt(weightMatch[2], 10) : w1;
+
+    const rangeMatch = /unicode-range:\s*([^;]+)/i.exec(body);
+    const unicodeRange = rangeMatch ? rangeMatch[1].trim() : '';
+    const unicodeRanges = unicodeRange ? parseUnicodeRange(unicodeRange) : [[0, 0x10ffff] as [number, number]];
+
+    faces.push({
+      weightRange: [Math.min(w1, w2), Math.max(w1, w2)],
+      style: faceStyle,
+      unicodeRange,
+      unicodeRanges,
+      srcUrl: srcMatch[2],
+    });
+  }
+  return faces;
+}
+
+function collectCodepoints(text: string): number[] {
+  const seen = new Set<number>();
+  for (const ch of text || 'Aa') {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined) seen.add(cp);
+  }
+  if (seen.size === 0) seen.add(0x41);
+  return [...seen];
+}
+
+function faceCoversCodepoint(face: CachedFaceDescriptor, cp: number): boolean {
+  if (!face.unicodeRanges.length) return true;
+  for (const [start, end] of face.unicodeRanges) {
+    if (cp >= start && cp <= end) return true;
+  }
+  return false;
+}
+
+function selectFacesForText(
+  faces: CachedFaceDescriptor[],
+  text: string,
+  style: 'normal' | 'italic',
+): CachedFaceDescriptor[] {
+  const styleMatches = faces.filter((f) => f.style === style);
+  const pool = styleMatches.length > 0 ? styleMatches : faces;
+  const codepoints = collectCodepoints(text);
+  const selected = new Map<string, CachedFaceDescriptor>();
+
+  for (const cp of codepoints) {
+    for (const face of pool) {
+      if (faceCoversCodepoint(face, cp)) {
+        selected.set(face.srcUrl, face);
+      }
+    }
   }
 
-  const resolvedWeight = resolveWeight(entry, weight);
-  const cacheKey = `${id}::${resolvedWeight}`;
-  const cached = fontCache.get(cacheKey);
-  if (cached) return cached;
-
-  if (id.startsWith('local-')) {
-    return Promise.reject(new Error(`Uploaded font "${id}" is not loaded in this session.`));
+  if (selected.size === 0 && pool.length > 0) {
+    const latinFallback = pool.find((f) => faceCoversCodepoint(f, 0x41)) ?? pool[0];
+    selected.set(latinFallback.srcUrl, latinFallback);
   }
 
-  const pending = (async (): Promise<LoadedFont> => {
-    const cssUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(id)}:wght@${resolvedWeight}&display=swap`;
-    const cssRes = await fetch(cssUrl);
-    if (!cssRes.ok) {
-      throw new Error(`Failed to fetch stylesheet for "${id}" (${cssRes.status}).`);
-    }
-    const cssText = await cssRes.text();
-    const woff2Url = extractLatinWoff2Url(cssText);
+  return [...selected.values()];
+}
 
-    const fontRes = await fetch(woff2Url);
-    if (!fontRes.ok) {
-      throw new Error(`Failed to fetch WOFF2 binary for "${id}" (${fontRes.status}).`);
+function nearestWeight(weights: number[], requested: number): number {
+  const list = weights.length > 0 ? weights : [400];
+  if (list.includes(requested)) return requested;
+  let best = list[0];
+  let bestDiff = Math.abs(best - requested);
+  for (const w of list) {
+    const diff = Math.abs(w - requested);
+    if (diff < bestDiff) {
+      best = w;
+      bestDiff = diff;
     }
-    const buffer = await fontRes.arrayBuffer();
-    const mime = detectFontMime(new Uint8Array(buffer)) ?? 'font/woff2';
-    const alias = makeSafeAlias(id, resolvedWeight);
-    await registerFontFace(alias, buffer, resolvedWeight);
+  }
+  return best;
+}
 
-    return {
-      family: alias,
-      dataUrl: `data:${mime};base64,${arrayBufferToBase64(buffer)}`,
-    };
-  })().catch((err) => {
-    fontCache.delete(cacheKey);
-    throw err;
+function resolveGoogleWeight(entry: Entry, requested: number): number {
+  const wghtAxis = entry.axes?.find((a) => a.tag === 'wght');
+  if (wghtAxis) {
+    return Math.min(wghtAxis.max, Math.max(wghtAxis.min, Math.round(requested)));
+  }
+  return nearestWeight(entry.weights, requested);
+}
+
+async function ensureSlotPart(
+  fontId: string,
+  slot: FontSlot,
+  key: string,
+  loader: () => Promise<{ buffer: ArrayBuffer; weightDesc: string; style: 'normal' | 'italic'; unicodeRange?: string }>,
+  evictUrl?: string,
+): Promise<RegisteredFacePart> {
+  const existing = slot.parts.get(key);
+  if (existing) return existing;
+
+  const pending = slot.pendingParts.get(key);
+  if (pending) return pending;
+
+  const task = (async (): Promise<RegisteredFacePart> => {
+    const { buffer, weightDesc, style, unicodeRange } = await loader();
+    const detected = detectFontFormat(buffer);
+    if (!detected) {
+      if (evictUrl) await evictFontCache(evictUrl);
+      throw new TypeError(`Invalid font binary for "${fontId}".`);
+    }
+    try {
+      const fontFace = await registerFace(fontId, slot.alias, buffer, weightDesc, style, unicodeRange);
+      const dataUri = `data:${detected.mime};base64,${arrayBufferToBase64(buffer)}`;
+      const part: RegisteredFacePart = {
+        weightDesc,
+        style,
+        unicodeRange,
+        dataUri,
+        format: detected.format,
+        fontFace,
+      };
+      slot.parts.set(key, part);
+      return part;
+    } catch (err) {
+      if (evictUrl) await evictFontCache(evictUrl);
+      throw err;
+    }
+  })().finally(() => {
+    slot.pendingParts.delete(key);
   });
 
-  fontCache.set(cacheKey, pending);
-  return pending;
+  slot.pendingParts.set(key, task);
+  return task;
 }
 
-export async function uploadFont(f: File): Promise<string> {
-  if (!f || typeof f.name !== 'string' || typeof f.arrayBuffer !== 'function') {
-    throw new TypeError('Invalid font file.');
-  }
-  if (!/\.(ttf|otf|woff2)$/i.test(f.name)) {
-    throw new TypeError('Unsupported font format. Please upload a .ttf, .otf, or .woff2 file.');
-  }
-  if (f.size <= 0 || f.size > MAX_UPLOAD_BYTES) {
-    throw new RangeError('Font file must be between 1 byte and 20 MB.');
+async function loadBundledFont(
+  id: string,
+  requestedWeight: number,
+  requestedStyle: 'normal' | 'italic',
+  text: string,
+): Promise<LoadedFont> {
+  const faces = bundled[id];
+  const styleFaces = faces.filter((f) => f.style === requestedStyle);
+  const candidates = styleFaces.length > 0 ? styleFaces : faces;
+  const variableFace = candidates.find((f) => f.weight === 0);
+  const chosen = variableFace ?? candidates.reduce((best, cur) => (
+    Math.abs(cur.weight - requestedWeight) < Math.abs(best.weight - requestedWeight) ? cur : best
+  ));
+
+  const catalogEntry = baseEntriesById.get(id);
+  const wghtAxis = catalogEntry?.axes?.find((a) => a.tag === 'wght');
+  const resolvedStyle = chosen.style;
+  let resolvedWeight: number;
+  let weightDesc: string;
+
+  if (chosen.weight === 0) {
+    const min = wghtAxis?.min ?? 100;
+    const max = wghtAxis?.max ?? 900;
+    resolvedWeight = Math.min(max, Math.max(min, requestedWeight));
+    weightDesc = `${min} ${max}`;
+  } else {
+    resolvedWeight = chosen.weight;
+    weightDesc = String(chosen.weight);
   }
 
-  const buffer = await f.arrayBuffer();
-  const mime = detectFontMime(new Uint8Array(buffer));
-  if (!mime) {
-    throw new TypeError('Invalid or corrupted font file header.');
-  }
-
-  localCounter += 1;
-  const baseName = f.name.replace(/\.(ttf|otf|woff2)$/i, '').trim() || `Uploaded ${localCounter}`;
-  const slug = baseName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom';
-  const id = `local-${localCounter}-${slug}`;
-  const alias = makeSafeAlias(id, 400);
-
-  // Validate and register with browser FontFace before adding to catalog (no silent substitution).
-  await registerFontFace(alias, buffer);
-
-  const dataUrl = `data:${mime};base64,${arrayBufferToBase64(buffer)}`;
-  fontCache.set(`${id}::400`, Promise.resolve({ family: alias, dataUrl }));
-  fonts.push({
+  const slot = getSlot(id, chosen.weight === 0 ? 0 : resolvedWeight, resolvedStyle);
+  const part = await ensureSlotPart(
     id,
-    name: baseName,
-    weights: [400],
-    url: '',
-    licenseUrl: '',
-  });
+    slot,
+    chosen.url,
+    async () => ({
+      buffer: await getOrFetchFontBytes(chosen.url),
+      weightDesc,
+      style: resolvedStyle,
+    }),
+    chosen.url,
+  );
 
-  return id;
+  await awaitDocumentFontsLoad(slot.alias, resolvedWeight, resolvedStyle, text);
+  return {
+    family: slot.alias,
+    css: buildCssRule(slot.alias, part),
+    weight: resolvedWeight,
+    style: resolvedStyle,
+    dataUrl: part.dataUri,
+  };
+}
+
+async function loadLocalFont(entry: Entry, text: string): Promise<LoadedFont> {
+  const resolvedWeight = entry.weights[0] ?? 400;
+  const resolvedStyle: 'normal' | 'italic' = entry.style === 'italic' ? 'italic' : 'normal';
+  const slot = getSlot(entry.id, resolvedWeight, resolvedStyle);
+  const part = await ensureSlotPart(
+    entry.id,
+    slot,
+    entry.id,
+    async () => ({
+      buffer: await readLocal(entry.id),
+      weightDesc: String(resolvedWeight),
+      style: resolvedStyle,
+    }),
+  );
+
+  await awaitDocumentFontsLoad(slot.alias, resolvedWeight, resolvedStyle, text);
+  return {
+    family: slot.alias,
+    css: buildCssRule(slot.alias, part),
+    weight: resolvedWeight,
+    style: resolvedStyle,
+    dataUrl: part.dataUri,
+  };
+}
+
+async function fetchGoogleCssFaces(cssUrl: string): Promise<CachedFaceDescriptor[]> {
+  const res = await fetch(cssUrl);
+  if (!res.ok) {
+    const err = new Error(`Failed to fetch stylesheet (${res.status}).`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return parseCssFaces(await res.text());
+}
+
+async function loadGoogleFont(
+  entry: Entry,
+  requestedWeight: number,
+  requestedStyle: 'normal' | 'italic',
+  text: string,
+): Promise<LoadedFont> {
+  const resolvedWeight = resolveGoogleWeight(entry, requestedWeight);
+  const familyParam = encodeURIComponent(entry.name).replaceAll('%20', '+');
+
+  let resolvedStyle: 'normal' | 'italic' = requestedStyle;
+  let cssUrl = resolvedStyle === 'italic'
+    ? `https://fonts.googleapis.com/css2?family=${familyParam}:ital,wght@1,${resolvedWeight}&display=swap`
+    : `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${resolvedWeight}&display=swap`;
+
+  let faces: CachedFaceDescriptor[];
+  try {
+    faces = await getOrFetchCss(cssUrl, fetchGoogleCssFaces);
+  } catch (err) {
+    if (resolvedStyle === 'italic' && (err as { status?: number })?.status === 400) {
+      resolvedStyle = 'normal';
+      cssUrl = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${resolvedWeight}&display=swap`;
+      faces = await getOrFetchCss(cssUrl, fetchGoogleCssFaces);
+    } else {
+      throw err;
+    }
+  }
+
+  const matchedFaces = selectFacesForText(faces, text, resolvedStyle);
+  const actualStyle = matchedFaces[0]?.style ?? resolvedStyle;
+  const slot = getSlot(entry.id, resolvedWeight, actualStyle);
+
+  const loadedParts = await Promise.all(
+    matchedFaces.map((face) => ensureSlotPart(
+      entry.id,
+      slot,
+      face.srcUrl,
+      async () => ({
+        buffer: await getOrFetchFontBytes(face.srcUrl),
+        weightDesc: formatWeightDesc(face.weightRange),
+        style: face.style,
+        unicodeRange: face.unicodeRange || undefined,
+      }),
+      face.srcUrl,
+    )),
+  );
+
+  await awaitDocumentFontsLoad(slot.alias, resolvedWeight, actualStyle, text);
+  const allParts = [...slot.parts.values()];
+  const css = allParts.map((part) => buildCssRule(slot.alias, part)).join('\n');
+
+  return {
+    family: slot.alias,
+    css,
+    weight: resolvedWeight,
+    style: actualStyle,
+    dataUrl: loadedParts[0]?.dataUri ?? allParts[0]?.dataUri,
+  };
+}
+
+export async function loadFont(
+  id: string,
+  weight = 400,
+  style: 'normal' | 'italic' = 'normal',
+  text = 'Aa',
+): Promise<LoadedFont> {
+  if (!id) {
+    throw new Error('A font ID is required.');
+  }
+  const normalizedWeight = Number.isFinite(weight) ? Math.round(weight) : 400;
+  const normalizedStyle: 'normal' | 'italic' = style === 'italic' ? 'italic' : 'normal';
+  const sampleText = text || 'Aa';
+
+  if (bundled[id]?.length) {
+    return loadBundledFont(id, normalizedWeight, normalizedStyle, sampleText);
+  }
+
+  let localEntry = localEntries.find((e) => e.id === id);
+  if (!localEntry && !baseEntriesById.has(id)) {
+    await ready;
+    localEntry = localEntries.find((e) => e.id === id);
+  }
+
+  if (localEntry) {
+    return loadLocalFont(localEntry, sampleText);
+  }
+
+  const catalogEntry = baseEntriesById.get(id);
+  if (!catalogEntry) {
+    throw new Error(`Unknown font "${id}".`);
+  }
+
+  return loadGoogleFont(catalogEntry, normalizedWeight, normalizedStyle, sampleText);
+}
+
+export async function uploadFont(file: File): Promise<string> {
+  await ready;
+  const entry = await addLocal(file);
+  localEntries = [...localEntries.filter((e) => e.id !== entry.id), entry].sort(
+    (a, b) => a.name.localeCompare(b.name)
+      || (a.fileName ?? '').localeCompare(b.fileName ?? '')
+      || a.id.localeCompare(b.id),
+  );
+  syncCatalog();
+  notify();
+  return entry.id;
+}
+
+export async function removeFont(id: string): Promise<void> {
+  await ready;
+  await deleteLocal(id);
+
+  const tracked = registeredFacesById.get(id);
+  if (tracked && typeof document !== 'undefined' && document.fonts) {
+    for (const face of tracked) {
+      document.fonts.delete(face);
+    }
+  }
+  registeredFacesById.delete(id);
+
+  const prefix = `${id}::`;
+  for (const key of [...slots.keys()]) {
+    if (key.startsWith(prefix)) {
+      slots.delete(key);
+    }
+  }
+
+  localEntries = localEntries.filter((e) => e.id !== id);
+  syncCatalog();
+  notify();
 }

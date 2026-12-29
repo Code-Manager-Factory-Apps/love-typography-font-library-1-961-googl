@@ -1,16 +1,37 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { loadFont } from './fonts.ts';
 
-export function useFontFamily(font, weight) {
+export function useFontFamily(id, weight, style = 'normal', text = 'Aa') {
   const [family, setFamily] = useState(null);
+  const activeKeyRef = useRef('');
+
   useEffect(() => {
     let current = true;
-    setFamily(null);
-    loadFont(font, weight).then(
-      (face) => { if (current) setFamily(face.family); },
-      () => { if (current) setFamily('Arial'); }
+    if (!id) {
+      activeKeyRef.current = '';
+      setFamily(null);
+      return () => { current = false; };
+    }
+
+    const key = `${id}::${weight}::${style}`;
+    if (activeKeyRef.current !== key) {
+      activeKeyRef.current = key;
+      setFamily(null);
+    }
+
+    loadFont(id, weight, style, text).then(
+      (face) => {
+        if (current) setFamily(face.family);
+      },
+      () => {
+        if (current) setFamily('Arial');
+      },
     );
-    return () => { current = false; };
-  }, [font, weight]);
+
+    return () => {
+      current = false;
+    };
+  }, [id, weight, style, text]);
+
   return family;
 }
