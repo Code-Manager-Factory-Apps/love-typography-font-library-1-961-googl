@@ -7,18 +7,38 @@ import './gallery.css';
 
 const FALLBACK_STACK = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
-function faceKey(fontId, weight) {
-  return `${fontId}::${weight}`;
+function faceKey(fontId, weight, style = 'normal') {
+  return `${fontId}::${weight}::${style || 'normal'}`;
+}
+
+function specimenSampleText(item) {
+  const parts = [
+    item.composition?.headline,
+    item.composition?.subline,
+    item.composition?.body,
+    item.composition?.kicker,
+  ].filter(Boolean);
+  return parts.join(' ') || 'Aa';
 }
 
 function collectFontPairs(specimens) {
   const map = new Map();
   for (const item of specimens) {
-    map.set(faceKey(item.fontId, item.weight), { id: item.fontId, weight: item.weight });
+    const sampleText = specimenSampleText(item);
+    const primaryStyle = item.style || 'normal';
+    map.set(faceKey(item.fontId, item.weight, primaryStyle), {
+      id: item.fontId,
+      weight: item.weight,
+      style: primaryStyle,
+      text: sampleText,
+    });
     if (item.secondaryFontId && item.secondaryWeight) {
-      map.set(faceKey(item.secondaryFontId, item.secondaryWeight), {
+      const secondaryStyle = item.secondaryStyle || 'normal';
+      map.set(faceKey(item.secondaryFontId, item.secondaryWeight, secondaryStyle), {
         id: item.secondaryFontId,
         weight: item.secondaryWeight,
+        style: secondaryStyle,
+        text: sampleText,
       });
     }
   }
@@ -26,6 +46,7 @@ function collectFontPairs(specimens) {
 }
 
 const ALL_FONT_PAIRS = collectFontPairs(SPECIMENS);
+const FONT_PAIR_MAP = new Map(ALL_FONT_PAIRS);
 
 function renderSpecimenArt(item, primaryFamily, secondaryFamily) {
   const { composition } = item;
@@ -147,27 +168,137 @@ function renderSpecimenArt(item, primaryFamily, secondaryFamily) {
   }
 }
 
+function SpecimenCard({ item, conceptLabel, faces, onVisible, onRetry }) {
+  const cardRef = useRef(null);
+  const pStyle = item.style || 'normal';
+  const pKey = faceKey(item.fontId, item.weight, pStyle);
+  const primaryFace = faces[pKey];
+  const primaryFamily =
+    primaryFace?.status === 'ready' && primaryFace.family
+      ? `"${primaryFace.family}", ${FALLBACK_STACK}`
+      : FALLBACK_STACK;
+
+  let secondaryFamily;
+  let secondaryFace;
+  let sKey;
+  if (item.secondaryFontId && item.secondaryWeight) {
+    const sStyle = item.secondaryStyle || 'normal';
+    sKey = faceKey(item.secondaryFontId, item.secondaryWeight, sStyle);
+    secondaryFace = faces[sKey];
+    secondaryFamily =
+      secondaryFace?.status === 'ready' && secondaryFace.family
+        ? `"${secondaryFace.family}", ${FALLBACK_STACK}`
+        : FALLBACK_STACK;
+  }
+
+  useEffect(() => {
+    const node = cardRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      onVisible(item);
+      return;
+    }
+
+    let triggered = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (triggered) return;
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            triggered = true;
+            onVisible(item);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      { rootMargin: '200px 0px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [item, onVisible]);
+
+  const hasError =
+    primaryFace?.status === 'error' || secondaryFace?.status === 'error';
+
+  return (
+    <article
+      ref={cardRef}
+      className={`gallery-print gallery-surface-${item.surface} gallery-span-${item.span}`}
+    >
+      <div className="gallery-print-head">
+        <span className="gallery-print-num">
+          {item.number} / {conceptLabel}
+        </span>
+        <span className="gallery-print-level">{item.level}</span>
+      </div>
+
+      {item.accentMark && <span className="gallery-accent-mark" aria-hidden="true" />}
+
+      <div className="gallery-specimen-stage">
+        {renderSpecimenArt(item, primaryFamily, secondaryFamily)}
+      </div>
+
+      {hasError && (
+        <div className="gallery-face-warning" role="status">
+          <span>Specimen face unavailable offline — showing fallback.</span>
+          <button
+            type="button"
+            className="gallery-retry-btn"
+            onClick={() => onRetry(item, pKey, primaryFace, sKey, secondaryFace)}
+          >
+            Retry face
+          </button>
+        </div>
+      )}
+
+      <div className="gallery-print-body">
+        <div className="gallery-print-title-row">
+          <h2>{item.title}</h2>
+          <span className="gallery-print-meta">{item.composition.meta}</span>
+        </div>
+        <p className="gallery-print-why">{item.why}</p>
+      </div>
+
+      <footer className="gallery-print-foot">
+        <span className="gallery-font-label">
+          {item.secondaryFontId
+            ? `${item.fontId} + ${item.secondaryFontId}`
+            : item.fontId}
+        </span>
+        <a
+          className="gallery-credit-link"
+          href={item.creditUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {item.creditName} <span aria-hidden="true">↗</span>
+        </a>
+      </footer>
+    </article>
+  );
+}
+
 export default function Gallery() {
   const [levelFilter, setLevelFilter] = useState('All');
   const [conceptFilter, setConceptFilter] = useState('All');
-  const [faces, setFaces] = useState(() => {
-    const initial = {};
-    for (const [key] of ALL_FONT_PAIRS) {
-      initial[key] = { status: 'loading' };
-    }
-    return initial;
-  });
+  const [faces, setFaces] = useState({});
 
   const levelAllRef = useRef(null);
   const mountedRef = useRef(true);
+  const requestedRef = useRef(new Set());
 
-  const loadPair = useCallback((key, id, weight) => {
+  const loadPair = useCallback((key, id, weight, style = 'normal', text = 'Aa', force = false) => {
+    if (!force && requestedRef.current.has(key)) return;
+    requestedRef.current.add(key);
+
     setFaces((prev) => ({
       ...prev,
       [key]: { status: 'loading' },
     }));
 
-    loadFont(id, weight)
+    loadFont(id, weight, style, text)
       .then((loaded) => {
         if (!mountedRef.current) return;
         setFaces((prev) => ({
@@ -189,13 +320,51 @@ export default function Gallery() {
 
   useEffect(() => {
     mountedRef.current = true;
-    for (const [key, pair] of ALL_FONT_PAIRS) {
-      loadPair(key, pair.id, pair.weight);
-    }
     return () => {
       mountedRef.current = false;
     };
-  }, [loadPair]);
+  }, []);
+
+  const handleSpecimenVisible = useCallback(
+    (item) => {
+      const sampleText = specimenSampleText(item);
+      const pStyle = item.style || 'normal';
+      const pKey = faceKey(item.fontId, item.weight, pStyle);
+      loadPair(pKey, item.fontId, item.weight, pStyle, sampleText);
+
+      if (item.secondaryFontId && item.secondaryWeight) {
+        const sStyle = item.secondaryStyle || 'normal';
+        const sKey = faceKey(item.secondaryFontId, item.secondaryWeight, sStyle);
+        loadPair(sKey, item.secondaryFontId, item.secondaryWeight, sStyle, sampleText);
+      }
+    },
+    [loadPair]
+  );
+
+  const handleRetryItem = useCallback(
+    (item, pKey, primaryFace, sKey, secondaryFace) => {
+      const sampleText = specimenSampleText(item);
+      if (primaryFace?.status === 'error') {
+        loadPair(pKey, item.fontId, item.weight, item.style || 'normal', sampleText, true);
+      }
+      if (
+        item.secondaryFontId &&
+        item.secondaryWeight &&
+        sKey &&
+        secondaryFace?.status === 'error'
+      ) {
+        loadPair(
+          sKey,
+          item.secondaryFontId,
+          item.secondaryWeight,
+          item.secondaryStyle || 'normal',
+          sampleText,
+          true
+        );
+      }
+    },
+    [loadPair]
+  );
 
   const hasAllAccess = checkEntitlement('gallery.all');
   const availableSpecimens = useMemo(
@@ -227,8 +396,11 @@ export default function Gallery() {
   }
 
   function retryAllFailed() {
-    for (const [key, pair] of failedPairs) {
-      loadPair(key, pair.id, pair.weight);
+    for (const [key] of failedPairs) {
+      const pair = FONT_PAIR_MAP.get(key);
+      if (pair) {
+        loadPair(key, pair.id, pair.weight, pair.style, pair.text, true);
+      }
     }
   }
 
@@ -243,7 +415,7 @@ export default function Gallery() {
   return (
     <section id="gallery" aria-labelledby="gallery-title">
       <header className="gallery-masthead">
-        <p className="kicker">GALLERY / CURATED SPECIMEN WALL</p>
+        <p className="kicker">RESEARCH / CURATED SPECIMEN WALL</p>
         <h1 id="gallery-title">
           Type in use,
           <br />
@@ -348,100 +520,16 @@ export default function Gallery() {
         </div>
       ) : (
         <div className="gallery-wall" aria-label="Specimen prints">
-          {filteredSpecimens.map((item) => {
-            const pKey = faceKey(item.fontId, item.weight);
-            const primaryFace = faces[pKey];
-            const primaryFamily =
-              primaryFace?.status === 'ready' && primaryFace.family
-                ? `"${primaryFace.family}", ${FALLBACK_STACK}`
-                : FALLBACK_STACK;
-
-            let secondaryFamily;
-            let secondaryFace;
-            if (item.secondaryFontId && item.secondaryWeight) {
-              const sKey = faceKey(item.secondaryFontId, item.secondaryWeight);
-              secondaryFace = faces[sKey];
-              secondaryFamily =
-                secondaryFace?.status === 'ready' && secondaryFace.family
-                  ? `"${secondaryFace.family}", ${FALLBACK_STACK}`
-                  : FALLBACK_STACK;
-            }
-
-            const hasError =
-              primaryFace?.status === 'error' || secondaryFace?.status === 'error';
-
-            return (
-              <article
-                key={item.id}
-                className={`gallery-print gallery-surface-${item.surface} gallery-span-${item.span}`}
-              >
-                <div className="gallery-print-head">
-                  <span className="gallery-print-num">
-                    {item.number} / {conceptLabelMap[item.concept]}
-                  </span>
-                  <span className="gallery-print-level">{item.level}</span>
-                </div>
-
-                {item.accentMark && <span className="gallery-accent-mark" aria-hidden="true" />}
-
-                <div className="gallery-specimen-stage">
-                  {renderSpecimenArt(item, primaryFamily, secondaryFamily)}
-                </div>
-
-                {hasError && (
-                  <div className="gallery-face-warning" role="status">
-                    <span>Specimen face unavailable offline — showing fallback.</span>
-                    <button
-                      type="button"
-                      className="gallery-retry-btn"
-                      onClick={() => {
-                        if (primaryFace?.status === 'error') {
-                          loadPair(pKey, item.fontId, item.weight);
-                        }
-                        if (
-                          item.secondaryFontId &&
-                          item.secondaryWeight &&
-                          secondaryFace?.status === 'error'
-                        ) {
-                          loadPair(
-                            faceKey(item.secondaryFontId, item.secondaryWeight),
-                            item.secondaryFontId,
-                            item.secondaryWeight
-                          );
-                        }
-                      }}
-                    >
-                      Retry face
-                    </button>
-                  </div>
-                )}
-
-                <div className="gallery-print-body">
-                  <div className="gallery-print-title-row">
-                    <h2>{item.title}</h2>
-                    <span className="gallery-print-meta">{item.composition.meta}</span>
-                  </div>
-                  <p className="gallery-print-why">{item.why}</p>
-                </div>
-
-                <footer className="gallery-print-foot">
-                  <span className="gallery-font-label">
-                    {item.secondaryFontId
-                      ? `${item.fontId} + ${item.secondaryFontId}`
-                      : item.fontId}
-                  </span>
-                  <a
-                    className="gallery-credit-link"
-                    href={item.creditUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {item.creditName} <span aria-hidden="true">↗</span>
-                  </a>
-                </footer>
-              </article>
-            );
-          })}
+          {filteredSpecimens.map((item) => (
+            <SpecimenCard
+              key={item.id}
+              item={item}
+              conceptLabel={conceptLabelMap[item.concept]}
+              faces={faces}
+              onVisible={handleSpecimenVisible}
+              onRetry={handleRetryItem}
+            />
+          ))}
         </div>
       )}
 

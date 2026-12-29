@@ -4,9 +4,9 @@ import { LEVELS, isComplete, streak, useProgress } from '../../shared/storage.ts
 import './home.css';
 
 const destinations = [
-  { number: '01', name: 'Learn', href: '#learn', eyebrow: 'A short course in seeing', specimen: 'Hg', detail: 'Anatomy, rhythm, hierarchy' },
-  { number: '02', name: 'Gallery', href: '#gallery', eyebrow: 'A wall of good decisions', specimen: '12:48', detail: 'Type in use, closely read' },
-  { number: '03', name: 'Studio', href: '#studio', eyebrow: 'Make a specimen of your own', specimen: 'A V', detail: 'Set, adjust, save, repeat' },
+  { key: 'Learn', number: '01', name: 'Learn', href: '#learn', eyebrow: 'A short course in seeing', detail: 'Anatomy, rhythm, hierarchy' },
+  { key: 'Gallery', number: '02', name: 'Research', href: '#gallery', eyebrow: 'A wall of good decisions', detail: 'Type in use, closely read' },
+  { key: 'Studio', number: '03', name: 'Practise', href: '#studio', eyebrow: 'Make a specimen of your own', detail: 'Set, adjust, save, repeat' },
 ];
 
 export default function Home() {
@@ -31,14 +31,14 @@ export default function Home() {
         </div>
       </div>
 
-      <div className="home-prints" aria-label="Explore TypoLab">
+      <div className="home-prints" aria-label="Explore Love Typography">
         {destinations.map((item) => (
-          <a className={`home-print home-print-${item.name.toLowerCase()}`} href={item.href} key={item.name}>
+          <a className={`home-print home-print-${item.key.toLowerCase()}`} href={item.href} key={item.key}>
             <div className="home-print-top"><span>{item.number} / 03</span><span aria-hidden="true">↗</span></div>
             <div className="home-print-art" aria-hidden="true">
-              {item.name === 'Learn' && <><span className="home-hg">Hg</span><span className="home-art-note">x-height<br />&nbsp;↗</span><span className="home-art-rule" /></>}
-              {item.name === 'Gallery' && <><span className="home-number-stack">012<br />345<br />678</span><span className="home-contrast">oldstyle<br />/ lining</span></>}
-              {item.name === 'Studio' && <><span className="home-av">AV</span><span className="home-caret home-caret-left">⌃</span><span className="home-caret home-caret-right">⌃</span><span className="home-track-rule" /></>}
+              {item.key === 'Learn' && <><span className="home-hg">Hg</span><span className="home-art-note">x-height<br />&nbsp;↗</span><span className="home-art-rule" /></>}
+              {item.key === 'Gallery' && <><span className="home-number-stack">012<br />345<br />678</span><span className="home-contrast">oldstyle<br />/ lining</span></>}
+              {item.key === 'Studio' && <><span className="home-av">AV</span><span className="home-caret home-caret-left">⌃</span><span className="home-caret home-caret-right">⌃</span><span className="home-track-rule" /></>}
             </div>
             <div className="home-print-caption"><span className="home-print-title">{item.name}</span><span>{item.eyebrow}</span></div>
             <p>{item.detail}</p>
