@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  defaultState, finish, importJSON, removeBoard, reset, saveBoard, setLevel,
-  storage, streak, useProgress,
+  defaultState, DESIGN_DEFAULTS, finish, importJSON, removeBoard, reset,
+  resolveDesign, saveBoard, setLevel, storage, streak, useProgress,
 } from './storage';
 import { checkEntitlement, FEATURES } from './entitlements';
 
@@ -48,6 +48,45 @@ describe('local progress', () => {
     expect(storage.read().boards).toEqual([{ id, design }]);
     removeBoard(id);
     expect(storage.read().boards).toEqual([]);
+  });
+
+  it('persists new design fields without bytes, resolves defaults, and validates bounds', async () => {
+    expect(resolveDesign(design)).toEqual({ ...design, ...DESIGN_DEFAULTS });
+
+    const extended = {
+      ...design,
+      text: 'لا إِلٰهَ إلّا الله Type',
+      weight: 1000,
+      side: 'ar' as const,
+      style: 'italic' as const,
+      angle: 315,
+      dx: -120,
+      dy: 85,
+    };
+    const minWeight = { ...design, weight: 1, angle: 0, dx: 800, dy: -500 };
+
+    const id1 = saveBoard(extended);
+    const id2 = saveBoard(minWeight);
+    const saved = storage.read();
+    expect(saved.boards).toEqual([
+      { id: id1, design: extended },
+      { id: id2, design: minWeight },
+    ]);
+
+    const json = JSON.stringify(saved);
+    reset();
+    await importJSON(jsonFile(json));
+    expect(storage.read()).toEqual(saved);
+
+    expect(() => saveBoard({ ...design, weight: 0 })).toThrow(/weight/i);
+    expect(() => saveBoard({ ...design, weight: 1001 })).toThrow(/weight/i);
+    expect(() => saveBoard({ ...design, font: 'data:font/woff2;base64,AAAA' })).toThrow(/font/i);
+    expect(() => saveBoard({ ...design, side: 'fr' as 'en' })).toThrow(/side/i);
+    expect(() => saveBoard({ ...design, style: 'oblique' as 'normal' })).toThrow(/style/i);
+    expect(() => saveBoard({ ...design, angle: 30 })).toThrow(/angle/i);
+    expect(() => saveBoard({ ...design, angle: 360 })).toThrow(/angle/i);
+    expect(() => saveBoard({ ...design, dx: 801 })).toThrow(/horizontal/i);
+    expect(() => saveBoard({ ...design, dy: -501 })).toThrow(/vertical/i);
   });
 
   it('reloads persisted state and restores an exact valid import after reset', async () => {

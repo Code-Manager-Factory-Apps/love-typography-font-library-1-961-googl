@@ -13,7 +13,31 @@ export type Design = {
   align: 'left' | 'center' | 'right';
   casing: 'none' | 'uppercase' | 'lowercase';
   guides: boolean;
+  side?: 'en' | 'ar';
+  style?: 'normal' | 'italic';
+  angle?: number;
+  dx?: number;
+  dy?: number;
 };
+
+export const DESIGN_DEFAULTS = {
+  side: 'en' as const,
+  style: 'normal' as const,
+  angle: 0,
+  dx: 0,
+  dy: 0,
+};
+
+export function resolveDesign(d: Design): Required<Design> {
+  return {
+    ...d,
+    side: d.side ?? DESIGN_DEFAULTS.side,
+    style: d.style ?? DESIGN_DEFAULTS.style,
+    angle: d.angle ?? DESIGN_DEFAULTS.angle,
+    dx: d.dx ?? DESIGN_DEFAULTS.dx,
+    dy: d.dy ?? DESIGN_DEFAULTS.dy,
+  };
+}
 
 export type State = {
   version: 1;
@@ -57,19 +81,49 @@ function isDate(value: unknown): value is string {
 
 function validateDesign(value: unknown): Design {
   if (!isRecord(value)) throw new TypeError('Invalid board design.');
-  const { text, font, weight, size, tracking, leading, align, casing, guides } = value;
+  const { text, font, weight, size, tracking, leading, align, casing, guides, side, style, angle, dx, dy } = value;
   if (typeof text !== 'string' || text.length > 10_000) throw new TypeError('Design text must be 10,000 characters or fewer.');
   if (typeof font !== 'string' || font.length < 1 || font.length > 200 || /^data:/i.test(font)) {
     throw new TypeError('Invalid font reference. Font files cannot be stored in progress JSON.');
   }
-  if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 100 || weight > 900) throw new TypeError('Invalid font weight.');
+  if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 1 || weight > 1000) throw new TypeError('Invalid font weight.');
   if (typeof size !== 'number' || !Number.isFinite(size) || size < 12 || size > 180) throw new TypeError('Invalid type size.');
   if (typeof tracking !== 'number' || !Number.isFinite(tracking) || tracking < -4 || tracking > 24) throw new TypeError('Invalid tracking.');
   if (typeof leading !== 'number' || !Number.isFinite(leading) || leading < 0.8 || leading > 2) throw new TypeError('Invalid leading.');
   if (align !== 'left' && align !== 'center' && align !== 'right') throw new TypeError('Invalid alignment.');
   if (casing !== 'none' && casing !== 'uppercase' && casing !== 'lowercase') throw new TypeError('Invalid casing.');
   if (typeof guides !== 'boolean') throw new TypeError('Invalid guide setting.');
-  return { text, font, weight, size, tracking, leading, align, casing, guides };
+
+  const result: Design = { text, font, weight, size, tracking, leading, align, casing, guides };
+
+  if (side !== undefined) {
+    if (side !== 'en' && side !== 'ar') throw new TypeError('Invalid design side.');
+    result.side = side;
+  }
+  if (style !== undefined) {
+    if (style !== 'normal' && style !== 'italic') throw new TypeError('Invalid font style.');
+    result.style = style;
+  }
+  if (angle !== undefined) {
+    if (typeof angle !== 'number' || !Number.isFinite(angle) || angle < 0 || angle > 315 || angle % 45 !== 0) {
+      throw new TypeError('Invalid rotation angle.');
+    }
+    result.angle = angle;
+  }
+  if (dx !== undefined) {
+    if (typeof dx !== 'number' || !Number.isFinite(dx) || dx < -800 || dx > 800) {
+      throw new TypeError('Invalid horizontal offset.');
+    }
+    result.dx = dx;
+  }
+  if (dy !== undefined) {
+    if (typeof dy !== 'number' || !Number.isFinite(dy) || dy < -500 || dy > 500) {
+      throw new TypeError('Invalid vertical offset.');
+    }
+    result.dy = dy;
+  }
+
+  return result;
 }
 
 function validateState(value: unknown): State {
