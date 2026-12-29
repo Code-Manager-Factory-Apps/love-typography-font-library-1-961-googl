@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { bundled } from '../../shared/bundled.ts';
-import { listLocal } from '../../shared/local.ts';
 import './picker.css';
 
 const PAGE_SIZE = 30;
@@ -16,7 +15,7 @@ const supports = (entry, script) => (entry.subsets || []).some((subset) => subse
 const detailsSource = (entry) => entry.adobe ? 'Adobe open source' : entry.fileName ? 'Local file' : 'Google Fonts';
 
 function FontRow({ entry, selected, onSelect, onRemove }) {
-  const [weight, setWeight] = useState(entry.weights?.[0] || 400);
+  const [weight, setWeight] = useState(entry.weights.includes(400) ? 400 : entry.weights[0]);
   const [style, setStyle] = useState(entry.style || 'normal');
   const [axisValues, setAxisValues] = useState(() => Object.fromEntries((entry.axes || []).map((axis) => [axis.tag, axis.default])));
   const name = familyOf(entry);
@@ -24,8 +23,8 @@ function FontRow({ entry, selected, onSelect, onRemove }) {
   const isBundled = Boolean(bundled[name]);
   const isLocal = Boolean(entry.fileName);
   const weights = entry.weights?.length ? entry.weights : [400];
-  const faceStyles = entry.style ? [entry.style] : ['normal', 'italic'];
-  const select = () => onSelect({ font: id, weight: Number(weight), style });
+  const faceStyles = entry.style ? [entry.style] : entry.italic ? ['normal', 'italic'] : ['normal'];
+  const select = () => onSelect({ font: id, weight: axisValues.wght ?? weight, style, axes: axisValues });
   return <article className={`font-row${selected ? ' is-selected' : ''}`} data-id={id}>
     <button className="font-row-main" type="button" onClick={select} aria-pressed={selected}>
       <span className="font-row-title"><strong>{name}</strong>{(entry.adobe || (isBundled && name.startsWith('Source '))) && <span className="font-badge">Adobe · open source</span>}{entry.axes?.length > 0 && <span className="font-badge">Variable · {entry.axes.map((axis) => axis.tag).join(', ')}</span>}{isLocal && <span className="font-badge personal">Personal</span>}</span>
@@ -34,9 +33,9 @@ function FontRow({ entry, selected, onSelect, onRemove }) {
     </button>
     <div className="font-row-links">{entry.url && <a href={entry.url} target="_blank" rel="noreferrer">Source ↗</a>}{entry.licenseUrl && <a href={entry.licenseUrl} target="_blank" rel="noreferrer">Licence ↗</a>}</div>
     <div className="font-row-controls">
-      <label><span>Weight</span><select value={weight} onChange={(event) => setWeight(Number(event.target.value))} aria-label={`Weight for ${name}`}>{weights.map((value) => <option value={value} key={value}>{value}</option>)}</select></label>
+      {!entry.axes.some(axis => axis.tag === 'wght') && <label><span>Weight</span><select value={weight} onChange={(event) => setWeight(Number(event.target.value))} aria-label={`Weight for ${name}`}>{weights.map((value) => <option value={value} key={value}>{value}</option>)}</select></label>}
       <label><span>Style</span><select value={style} onChange={(event) => setStyle(event.target.value)} aria-label={`Style for ${name}`}>{faceStyles.map((value) => <option key={value} value={value}>{value === 'italic' ? 'Italic' : 'Upright'}</option>)}</select></label>
-      {(entry.axes || []).map((axis) => <label className="font-axis" key={axis.tag}><span>{axis.tag} <small>{axis.min}–{axis.max} · default {axis.default}</small></span><input type="range" min={axis.min} max={axis.max} step="any" value={axisValues[axis.tag] ?? axis.default} aria-label={`${name} ${axis.tag} axis`} onChange={(event) => setAxisValues((previous) => ({ ...previous, [axis.tag]: Number(event.target.value) }))} /></label>)}
+      {(entry.axes || []).map((axis) => <label className="font-axis" key={axis.tag}><span>{axis.tag} {axisValues[axis.tag]} <small>{axis.min}–{axis.max} · default {axis.default}</small></span><input type="range" min={axis.min} max={axis.max} step={axis.tag === 'wght' ? 1 : 0.01} value={axisValues[axis.tag] ?? axis.default} aria-label={`${name} ${axis.tag} axis`} onChange={(event) => setAxisValues((previous) => ({ ...previous, [axis.tag]: Number(event.target.value) }))} /></label>)}
       {isLocal && <span className="font-file-name" title={entry.fileName}>{entry.fileName} · {formatBytes(entry.bytes)}</span>}
       {isLocal && <button className="font-remove" type="button" onClick={() => onRemove(id)} aria-label={`Remove ${name}, ${entry.fileName}`}>Remove</button>}
     </div>
@@ -51,16 +50,11 @@ export default function FontPicker({ entries = [], value, side = 'en', onChange 
   const [script, setScript] = useState(side === 'ar' ? 'arabic' : 'all');
   const [category, setCategory] = useState('all');
   const [page, setPage] = useState(0);
-  const [localEntries, setLocalEntries] = useState([]);
+  const localEntries = useMemo(() => entries.filter(entry => entry.fileName), [entries]);
+  const catalogue = useMemo(() => entries.filter(entry => !entry.fileName), [entries]);
   const [localError, setLocalError] = useState('');
   const [busy, setBusy] = useState(false);
-  const selectedEntry = entries.find((entry) => keyOf(entry) === value?.font) || localEntries.find((entry) => keyOf(entry) === value?.font);
-
-  useEffect(() => {
-    let active = true;
-    listLocal().then((items) => { if (active) setLocalEntries(items); }).catch(() => { if (active) setLocalError('Your local font collection could not be read in this browser.'); });
-    return () => { active = false; };
-  }, []);
+  const selectedEntry = entries.find((entry) => keyOf(entry) === value?.font);
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -70,23 +64,23 @@ export default function FontPicker({ entries = [], value, side = 'en', onChange 
   useEffect(() => {
     if (open) requestAnimationFrame(() => searchRef.current?.focus());
   }, [open]);
-  useEffect(() => { if (side === 'ar') setScript('arabic'); }, [side]);
+  useEffect(() => { setScript(side === 'ar' ? 'arabic' : 'all'); }, [side]);
   useEffect(() => { setPage(0); }, [query, script, category]);
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const filtered = useMemo(() => entries.filter((entry) => {
+  const filtered = useMemo(() => catalogue.filter((entry) => {
     const matchesText = !normalizedQuery || `${familyOf(entry)} ${(entry.designers || []).join(' ')} ${entry.license || ''}`.toLocaleLowerCase().includes(normalizedQuery);
     const matchesScript = script === 'all' || supports(entry, script) || (script === 'other' && !supports(entry, 'arabic') && !supports(entry, 'latin'));
     const matchesCategory = category === 'all' || (entry.categories || []).includes(category);
     return matchesText && matchesScript && matchesCategory;
-  }), [entries, normalizedQuery, script, category]);
-  const arabicCount = useMemo(() => entries.filter((entry) => supports(entry, 'arabic')).length, [entries]);
+  }), [catalogue, normalizedQuery, script, category]);
+  const arabicCount = useMemo(() => catalogue.filter((entry) => supports(entry, 'arabic')).length, [catalogue]);
   const pageItems = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const choose = (selection) => { onChange(selection); setOpen(false); };
   const remove = async (id) => {
     setBusy(true); setLocalError('');
-    try { await onRemove(id); setLocalEntries((items) => items.filter((entry) => entry.id !== id)); }
+    try { await onRemove(id); }
     catch (error) { setLocalError(error?.message || 'Could not remove this font.'); }
     finally { setBusy(false); }
   };
@@ -100,7 +94,7 @@ export default function FontPicker({ entries = [], value, side = 'en', onChange 
     <dialog id="font-picker" className="font-picker-dialog" ref={dialogRef} onClose={onDialogClose} aria-labelledby="font-picker-title">
       <header className="picker-header"><div><p className="kicker">Type library · {side === 'ar' ? 'Arabic' : 'English'} side</p><h2 id="font-picker-title">Choose a family</h2></div><button type="button" className="picker-close" onClick={() => setOpen(false)} aria-label="Close font picker">×</button></header>
       <div className="picker-tools">
-        <label className="picker-search"><span>Search all {entries.length.toLocaleString()} families</span><input id="font-search" ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search fonts or designers" autoComplete="off" /></label>
+        <label className="picker-search"><span>Search all {catalogue.length.toLocaleString()} families</span><input id="font-search" ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search fonts or designers" autoComplete="off" /></label>
         <div className="picker-filter-line"><fieldset className="picker-filter"><legend>Script</legend>{SCRIPT_OPTIONS.map(([key, title]) => <button key={key} type="button" aria-pressed={script === key} onClick={() => setScript(key)}>{title}{key === 'arabic' && <span className="filter-count">{arabicCount}</span>}</button>)}</fieldset>
           <label className="picker-category"><span>Category</span><select value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">All categories</option>{CATEGORIES.map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select></label>
         </div>

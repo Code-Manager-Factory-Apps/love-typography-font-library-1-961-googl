@@ -7,8 +7,8 @@ import './profile.css';
 function BoardSample({ design }) {
   const sampleText = design.text || 'A specimen in progress';
   const sampleStyle = design.style || 'normal';
-  const family = useFontFamily(design.font, design.weight, sampleStyle, sampleText);
-  return <span className="profile-board-sample" dir={design.side === 'ar' ? 'rtl' : 'ltr'} style={{ fontFamily: family || undefined, fontWeight: design.weight, fontStyle: sampleStyle, fontSize: `clamp(20px, ${Math.min(design.size, 58)}px, 58px)`, letterSpacing: `${design.tracking}px`, lineHeight: design.leading, textAlign: design.align, textTransform: design.casing }}>{sampleText}</span>;
+  const family = useFontFamily(design.font, design.weight, sampleStyle, sampleText, design.axes);
+  return <span className="profile-board-sample" dir={design.side === 'ar' ? 'rtl' : 'ltr'} style={{ fontFamily: family || undefined, fontWeight: design.weight, fontStyle: sampleStyle, fontSize: `clamp(20px, ${Math.min(design.size, 58)}px, 58px)`, letterSpacing: design.side === 'ar' || /\p{Script=Arabic}/u.test(sampleText) ? 'normal' : `${design.tracking}px`, lineHeight: design.leading, textAlign: design.align, textTransform: design.casing }}>{sampleText}</span>;
 }
 
 export default function Profile() {

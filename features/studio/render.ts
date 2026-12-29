@@ -648,19 +648,14 @@ function buildSvgDocument(
 async function resolveLoadedFont(
   d: Required<Design>,
 ): Promise<LoadedFontResult> {
-  const loader = loadFont as unknown as (
-    id: string,
-    weight: number,
-    style?: 'normal' | 'italic',
-    text?: string,
-  ) => Promise<LoadedFontResult>;
-  return loader(d.font, d.weight, d.style, d.text);
+  return loadFont(d.font, d.weight, d.style, d.text, d.axes);
 }
 
 export async function paint(
   canvas: HTMLCanvasElement,
   d: Design,
   onError?: (message: string) => void,
+  activeFace?: LoadedFontResult,
 ): Promise<void> {
   const resolved = validateDesignBounds(d);
   const token = (paintTokens.get(canvas) ?? 0) + 1;
@@ -668,7 +663,7 @@ export async function paint(
 
   let loaded: LoadedFontResult;
   try {
-    loaded = await resolveLoadedFont(resolved);
+    loaded = activeFace ?? await resolveLoadedFont(resolved);
   } catch (error) {
     if (paintTokens.get(canvas) !== token) {
       return;
@@ -741,7 +736,7 @@ export async function download(d: Design, format: 'svg' | 'png'): Promise<void> 
         else reject(new Error('Failed to encode PNG export.'));
       }, 'image/png');
     });
-    triggerBlobDownload(blob, 'typolab-sheet.png');
+    triggerBlobDownload(blob, 'love-typography-sheet.png');
     return;
   }
 
@@ -755,5 +750,5 @@ export async function download(d: Design, format: 'svg' | 'png'): Promise<void> 
     personalArtworkUrl,
   );
   const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-  triggerBlobDownload(blob, 'typolab-sheet.svg');
+  triggerBlobDownload(blob, 'love-typography-sheet.svg');
 }

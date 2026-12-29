@@ -55,6 +55,11 @@
 #studio .studio-side-mark { display: flex; justify-content: space-between; align-items: end; margin: 30px 0 20px; font-size: clamp(60px, 10vw, 120px); line-height: .8; font-weight: 700; letter-spacing: -.08em; }
 #studio .studio-side-mark span { padding-bottom: 6px; color: var(--accent); font-size: 30px; letter-spacing: 0; }
 #studio .studio-font-credit { border-top: 1px solid var(--rule); padding-top: 12px; color: #696960; font-size: 10px; line-height: 1.5; }
+@media (min-width: 901px) {
+  #studio .studio-workspace { display: contents; }
+  #studio .studio-editor { min-width: 0; margin-top: 0; }
+  #studio .studio-preview { position: sticky; top: 16px; }
+}
 @media (max-width: 900px) {
   #studio .studio-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   #studio .studio-side-note { display: none; }
@@ -70,9 +75,9 @@
   #studio .studio-save { gap: 8px; padding: 9px 11px; font-size: 11px; }
   #studio .studio-layout { padding-top: 14px; }
   #studio .studio-sheet-wrap { padding: 7px; }
-  #studio .studio-sheet-wrap { position: sticky; top: 0; z-index: 4; background: var(--paper); }
+  #studio .studio-preview { position: sticky; top: 0; z-index: 4; background: var(--paper); }
   #studio .studio-sheet-caption { font-size: 8px; }
-  #studio .studio-mobile-tabs { position: sticky; top: calc((100vw - 40px) * .625 + 25px); z-index: 3; background: var(--paper); }
+  #studio .studio-mobile-tabs { margin-top: 0; background: var(--paper); }
   #studio .studio-settings { gap: 16px 10px; }
   #studio .studio-upload { align-items: start; }
   #studio .studio-export { gap: 6px; }

@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkEntitlement, requestUpgrade } from '../../shared/entitlements.ts';
-import { fonts, getFonts, loadFont, ready, removeFont, subscribe, uploadFont } from '../../shared/fonts.ts';
+import { getFonts, loadFont, ready, removeFont, subscribe, uploadFont } from '../../shared/fonts.ts';
 import { saveBoard, useProgress } from '../../shared/storage.ts';
+import { bundled } from '../../shared/bundled.ts';
 import FontPicker from '../library/FontPicker.jsx';
 import { download, paint } from './render.ts';
 import { glyphs, glyphName, arabicGlyphs, arabicGlyphName } from './glyphs.ts';
 import './studio.css';
 
-const initialDesign = (side = 'en') => ({ text: side === 'ar' ? 'العربية فنٌّ له روح' : 'Typography is the craft\nof giving language a body.', font: side === 'ar' ? 'Amiri' : 'Source Sans 3', weight: side === 'ar' ? 400 : 700, size: 80, tracking: 0, leading: 1.15, align: side === 'ar' ? 'right' : 'left', casing: 'none', guides: false, side, style: 'normal', angle: 0, dx: 0, dy: 0 });
+const initialDesign = (side = 'en') => ({ text: side === 'ar' ? 'العربية فنٌّ له روح' : 'Typography is the craft\nof giving language a body.', font: side === 'ar' ? 'Amiri' : 'Source Sans 3', weight: side === 'ar' ? 400 : 700, size: 72, tracking: 0, leading: 1.15, align: side === 'ar' ? 'right' : 'left', casing: 'none', guides: false, side, style: 'normal', angle: 0, dx: 0, dy: 0 });
 const stops = [0, 45, 90, 135, 180, 225, 270, 315];
 
 export default function Studio({ boardId, side = 'en', onSideChange = () => {} }) {
@@ -27,13 +28,14 @@ export default function Studio({ boardId, side = 'en', onSideChange = () => {} }
   const sheetRef = useRef(null);
   const textareaRef = useRef(null);
   const fileRef = useRef(null);
+  const loadedKey = useRef(null);
   const sequenceRef = useRef(0);
   const rangeRef = useRef({ start: initialDesign(side).text.length, end: initialDesign(side).text.length });
   const dragRef = useRef(null);
 
   const font = useMemo(() => entries.find((entry) => entry.id === design.font), [entries, design.font]);
   const weights = font?.weights?.length ? font.weights : [400];
-  const missingLocal = catalogReady && design.font.startsWith('local-') && !font;
+  const missingLocal = catalogReady && /^(?:local-|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$)/i.test(design.font) && !font;
   const glyphList = design.side === 'ar' ? arabicGlyphs : glyphs;
   const currentGlyphName = design.side === 'ar' ? arabicGlyphName(activeGlyph) : glyphName(activeGlyph);
 
@@ -50,25 +52,35 @@ export default function Studio({ boardId, side = 'en', onSideChange = () => {} }
     setDesign((previous) => previous.side === side ? previous : { ...previous, side });
   }, [side, boardId]);
 
+  // Local and bundled files already contain their complete character set.
+  const subsetText = font?.fileName || bundled[design.font] ? 'Aa' : design.text;
   const loadSelected = useCallback(async () => {
-    if (!catalogReady || missingLocal) { setLoaded(null); return; }
+    if (!catalogReady || missingLocal) { loadedKey.current = null; setLoaded(null); setBusy(''); setFontError(''); return; }
     const token = ++sequenceRef.current;
-    setFontError(''); setLoaded(null); setBusy('Loading font…');
+    const key = JSON.stringify([design.font, design.weight, design.style, design.axes]);
+    setFontError('');
+    if (loadedKey.current !== key) {
+      loadedKey.current = null;
+      setLoaded(null);
+      setBusy('Loading font…');
+    }
     try {
-      const result = await loadFont(design.font, design.weight, design.style || 'normal', design.text);
+      const result = await loadFont(design.font, design.weight, design.style || 'normal', subsetText, design.axes);
       if (token !== sequenceRef.current) return;
-      setLoaded(result); setBusy('');
+      loadedKey.current = key;
+      setLoaded(previous => previous?.family === result.family && previous.weight === result.weight && previous.css === result.css ? previous : result);
+      setBusy(current => current === 'Loading font…' ? '' : current);
     } catch (error) {
       if (token !== sequenceRef.current) return;
-      setLoaded(null); setBusy(''); setFontError(error?.message || 'Font could not be loaded.');
+      setBusy(''); setFontError(error?.message || 'Font could not be loaded.');
     }
-  }, [catalogReady, design.font, design.weight, design.style, design.text, missingLocal]);
+  }, [catalogReady, design.font, design.weight, design.style, subsetText, design.axes, missingLocal]);
   useEffect(() => { loadSelected(); return () => { sequenceRef.current += 1; }; }, [loadSelected]);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || missingLocal || !loaded) return;
     let live = true;
-    paint(canvas, design).then(() => { if (live) setOverflow(false); }).catch((error) => {
+    paint(canvas, design, undefined, loaded).then(() => { if (live) setOverflow(false); }).catch((error) => {
       if (!live) return;
       setOverflow(error instanceof RangeError);
       if (!(error instanceof RangeError)) setNotice(error?.message || 'Could not render this font.');
@@ -106,7 +118,12 @@ export default function Studio({ boardId, side = 'en', onSideChange = () => {} }
     if (!file) return;
     gated('studio.uploadFont', async () => {
       setBusy('Loading local font…'); setNotice('');
-      try { const id = await uploadFont(file); setDesign((previous) => ({ ...previous, font: id, weight: 400, style: 'normal' })); setNotice(`${file.name} loaded on this device.`); }
+      try {
+        const id = await uploadFont(file);
+        const local = getFonts().find(entry => entry.id === id);
+        selectFont({ font: id, weight: local.weights[0], style: local.style });
+        setNotice(`${file.name} loaded on this device.`);
+      }
       catch (error) { setNotice(error?.message || 'Font could not be loaded.'); }
       finally { setBusy(''); if (fileRef.current) fileRef.current.value = ''; }
     });
@@ -115,11 +132,11 @@ export default function Studio({ boardId, side = 'en', onSideChange = () => {} }
     await removeFont(id);
     if (design.font === id) {
       const fallback = entries.find((entry) => entry.id === (design.side === 'ar' ? 'Amiri' : 'Source Sans 3')) || entries.find((entry) => !entry.fileName);
-      if (fallback) setDesign((previous) => ({ ...previous, font: fallback.id, weight: fallback.weights?.[0] || 400 }));
+      if (fallback) setDesign((previous) => ({ ...previous, font: fallback.id, weight: 400, style: 'normal', axes: {} }));
     }
     setNotice('Local font removed from this browser.');
   };
-  const selectFont = ({ font: id, weight, style }) => { setDesign((previous) => ({ ...previous, font: id, weight, style })); setNotice(''); };
+  const selectFont = ({ font: id, weight, style, axes = {} }) => { setDesign((previous) => ({ ...previous, font: id, weight, style, axes })); setNotice(''); };
   const changeSide = (nextSide) => {
     if (nextSide === design.side) return;
     update('side', nextSide); setActiveGlyph(nextSide === 'ar' ? 'ا' : 'A'); onSideChange(nextSide); setNotice(nextSide === 'ar' ? 'Arabic direction selected.' : 'English direction selected.');
@@ -145,6 +162,7 @@ export default function Studio({ boardId, side = 'en', onSideChange = () => {} }
     <section id="studio" aria-labelledby="studio-title">
       <header className="studio-heading"><div><p className="kicker">Practice / 01</p><h1 id="studio-title">The type studio<span>.</span></h1></div><button type="button" className="btn studio-save" onClick={save}>Save to my board <span aria-hidden="true">↗</span></button></header>
       <div className="studio-layout"><div className="studio-workspace">
+        <div className="studio-preview">
         <div className="studio-sheet-wrap"><div className="studio-sheet" ref={sheetRef} aria-label="Live typography sheet">
           <canvas ref={canvasRef} className="studio-canvas" aria-label="Rendered typography specimen" />
           {missingLocal && <div className="studio-missing-font"><b>Local font unavailable</b><span>Reselect the font file to restore this board’s appearance.</span><button type="button" onClick={() => fileRef.current?.click()}>Reselect font</button></div>}
@@ -154,6 +172,7 @@ export default function Studio({ boardId, side = 'en', onSideChange = () => {} }
           <button type="button" className="studio-drag-handle" aria-label="Drag specimen to reposition" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onKeyDown={(event) => { const moves = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }; const move = moves[event.key]; if (move) { event.preventDefault(); nudge('dx', move[0]); nudge('dy', move[1]); } }}>Move ↕</button>
         </div><div className="studio-sheet-caption"><span>SPECIMEN / 800 × 500</span><span>{font?.name || design.font} · {design.weight}</span></div></div>
         <div className="studio-mobile-tabs" role="tablist" aria-label="Studio controls"><button type="button" role="tab" aria-selected={tab === 'type'} onClick={() => setTab('type')}>Type settings</button><button type="button" role="tab" aria-selected={tab === 'glyphs'} onClick={() => setTab('glyphs')}>Glyph drawer</button></div>
+        </div>
         <div className="studio-editor">
           <label htmlFor="studio-text" className="studio-label"><span>Your text</span><span>{design.text.length.toLocaleString()} / 10,000</span></label>
           <textarea id="studio-text" ref={textareaRef} value={design.text} maxLength={10000} lang={design.side === 'ar' ? 'ar' : 'en'} dir={design.side === 'ar' ? 'rtl' : 'ltr'} style={{ fontFamily: loaded?.family || undefined, fontWeight: design.weight, fontStyle: design.style || 'normal' }} onChange={(event) => { update('text', event.target.value); rangeRef.current = { start: event.target.selectionStart, end: event.target.selectionEnd }; }} onSelect={rememberSelection} onKeyUp={rememberSelection} onMouseUp={rememberSelection} spellCheck="false" />
@@ -161,7 +180,20 @@ export default function Studio({ boardId, side = 'en', onSideChange = () => {} }
           <div hidden={tab !== 'type'} className="studio-settings" role="tabpanel">
             <div className="studio-side-switch" role="group" aria-label="Specimen language"><button type="button" aria-pressed={design.side === 'en'} onClick={() => changeSide('en')}>English</button><button type="button" aria-pressed={design.side === 'ar'} onClick={() => changeSide('ar')}>العربية</button></div>
             <FontPicker entries={entries} value={design} side={design.side || 'en'} onChange={selectFont} onAdd={() => gated('studio.uploadFont', () => fileRef.current?.click())} onRemove={removeLocal} />
-            <label className="studio-field"><span>Weight</span><select value={weights.includes(design.weight) ? design.weight : weights[0]} onChange={(event) => update('weight', Number(event.target.value))}>{weights.map((weight) => <option key={weight} value={weight}>{weight}</option>)}</select></label>
+            {font?.axes.map(axis => {
+              const isWeight = axis.tag === 'wght';
+              const value = isWeight ? design.weight : design.axes?.[axis.tag] ?? axis.default;
+              return <label className="studio-field" key={axis.tag}>
+                <span>{isWeight ? 'Weight (wght)' : axis.tag} <b>{value}</b></span>
+                <input type="range" min={axis.min} max={axis.max} step={isWeight ? 1 : 0.01} value={value}
+                  onChange={event => {
+                    const next = Number(event.target.value);
+                    setDesign(previous => ({ ...previous, weight: isWeight ? next : previous.weight,
+                      axes: { ...previous.axes, [axis.tag]: next } }));
+                  }} />
+              </label>;
+            })}
+            {!font?.axes.some(axis => axis.tag === 'wght') && <label className="studio-field"><span>Weight</span><select value={weights.includes(design.weight) ? design.weight : weights[0]} onChange={(event) => update('weight', Number(event.target.value))}>{weights.map((weight) => <option key={weight} value={weight}>{weight}</option>)}</select></label>}
             <label className="studio-field"><span>Style</span><select value={design.style || 'normal'} onChange={(event) => update('style', event.target.value)}><option value="normal">Upright</option><option value="italic">Italic</option></select></label>
             <label className="studio-field"><span>Size <b>{design.size}px</b></span><input type="range" min="12" max="180" step="1" value={design.size} onChange={(event) => update('size', Number(event.target.value))} /></label>
             <label className="studio-field"><span>Tracking <b>{design.tracking}px</b></span><input type="range" min="-4" max="24" step="0.5" value={design.tracking} onChange={(event) => update('tracking', Number(event.target.value))} /></label>

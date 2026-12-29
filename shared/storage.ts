@@ -7,6 +7,7 @@ export type Design = {
   text: string;
   font: string;
   weight: number;
+  axes?: Record<string, number>;
   size: number;
   tracking: number;
   leading: number;
@@ -21,6 +22,7 @@ export type Design = {
 };
 
 export const DESIGN_DEFAULTS = {
+  axes: {} as Record<string, number>,
   side: 'en' as const,
   style: 'normal' as const,
   angle: 0,
@@ -31,6 +33,7 @@ export const DESIGN_DEFAULTS = {
 export function resolveDesign(d: Design): Required<Design> {
   return {
     ...d,
+    axes: d.axes ?? DESIGN_DEFAULTS.axes,
     side: d.side ?? DESIGN_DEFAULTS.side,
     style: d.style ?? DESIGN_DEFAULTS.style,
     angle: d.angle ?? DESIGN_DEFAULTS.angle,
@@ -96,6 +99,11 @@ function validateDesign(value: unknown): Design {
 
   const result: Design = { text, font, weight, size, tracking, leading, align, casing, guides };
 
+  if (value.axes !== undefined) {
+    if (!isRecord(value.axes) || Object.entries(value.axes).some(([tag, n]) =>
+      !/^[a-zA-Z0-9]{4}$/.test(tag) || !Number.isFinite(n))) throw new TypeError('Invalid font axes.');
+    result.axes = value.axes as Record<string, number>;
+  }
   if (side !== undefined) {
     if (side !== 'en' && side !== 'ar') throw new TypeError('Invalid design side.');
     result.side = side;
@@ -128,7 +136,7 @@ function validateDesign(value: unknown): Design {
 
 function validateState(value: unknown): State {
   if (!isRecord(value) || value.version !== 1 || !LEVELS.includes(value.level as Level)) {
-    throw new TypeError('Unsupported or malformed TypoLab progress file.');
+    throw new TypeError('Unsupported or malformed Love Typography progress file.');
   }
   if (!isRecord(value.results)) throw new TypeError('Invalid lesson results.');
   const results: State['results'] = {};
@@ -268,7 +276,7 @@ export function exportJSON(): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = 'typolab-progress.json';
+  anchor.download = 'love-typography-progress.json';
   document.body.appendChild(anchor);
   try {
     anchor.click();

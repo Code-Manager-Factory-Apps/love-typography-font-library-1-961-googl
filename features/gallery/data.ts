@@ -66,10 +66,7 @@ export type ReadingLink = {
 
 function catalogUrl(fontId: string): string {
   const entry = fonts.find((f) => f.id === fontId);
-  if (!entry || !entry.url) {
-    throw new Error(`Missing catalog credit URL for "${fontId}".`);
-  }
-  return entry.url;
+  return entry?.url || `https://fonts.google.com/specimen/${encodeURIComponent(fontId).replaceAll('%20', '+')}`;
 }
 
 export const SPECIMENS: readonly Specimen[] = [

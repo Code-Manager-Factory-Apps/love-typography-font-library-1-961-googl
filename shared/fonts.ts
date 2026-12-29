@@ -28,6 +28,15 @@ type RegisteredFacePart = {
   fontFace?: FontFace;
 };
 
+// Only use trusted axis tags and bounds from the catalogue.
+function coordinates(entry: Entry, values: Record<string, number>) {
+  return entry.axes.filter(axis => axis.tag !== 'wght').map(axis => {
+    const n = values[axis.tag];
+    const value = Number.isFinite(n) ? Math.min(axis.max, Math.max(axis.min, n)) : axis.default;
+    return [axis.tag, value] as const;
+  });
+}
+
 type FontSlot = {
   alias: string;
   parts: Map<string, RegisteredFacePart>;
@@ -87,11 +96,11 @@ export function getFonts(): Entry[] {
 function makeSafeAlias(id: string, weight: number, style: string): string {
   const slug = id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'font';
   aliasCounter += 1;
-  return `typolab-${slug}-${weight}-${style}-${aliasCounter}`;
+  return `love-type-${slug}-${weight}-${style}-${aliasCounter}`;
 }
 
-function getSlot(fontId: string, weight: number, style: 'normal' | 'italic'): FontSlot {
-  const key = `${fontId}::${weight}::${style}`;
+function getSlot(fontId: string, weight: number, style: 'normal' | 'italic', variation = ''): FontSlot {
+  const key = `${fontId}::${weight}::${style}::${variation}`;
   let slot = slots.get(key);
   if (!slot) {
     slot = {
@@ -118,9 +127,10 @@ function formatWeightDesc(range: [number, number]): string {
   return range[0] === range[1] ? String(range[0]) : `${range[0]} ${range[1]}`;
 }
 
-function buildCssRule(alias: string, part: RegisteredFacePart): string {
+function buildCssRule(alias: string, part: RegisteredFacePart, variation = ''): string {
+  const settings = variation ? ` font-variation-settings: ${variation};` : '';
   const rangeLine = part.unicodeRange ? ` unicode-range: ${part.unicodeRange};` : '';
-  return `@font-face { font-family: '${alias}'; font-style: ${part.style}; font-weight: ${part.weightDesc};${rangeLine} src: url('${part.dataUri}') format('${part.format}'); }`;
+  return `@font-face { font-family: '${alias}'; font-style: ${part.style}; font-weight: ${part.weightDesc};${rangeLine}${settings} src: url('${part.dataUri}') format('${part.format}'); }`;
 }
 
 async function registerFace(
@@ -130,6 +140,7 @@ async function registerFace(
   weightDesc: string,
   style: 'normal' | 'italic',
   unicodeRange?: string,
+  variationSettings?: string,
 ): Promise<FontFace | undefined> {
   if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) {
     return undefined;
@@ -138,6 +149,7 @@ async function registerFace(
     weight: weightDesc,
     style,
   };
+  if (variationSettings) Object.assign(descriptors, { variationSettings });
   if (unicodeRange) {
     descriptors.unicodeRange = unicodeRange;
   }
@@ -294,6 +306,7 @@ async function ensureSlotPart(
   key: string,
   loader: () => Promise<{ buffer: ArrayBuffer; weightDesc: string; style: 'normal' | 'italic'; unicodeRange?: string }>,
   evictUrl?: string,
+  variationSettings?: string,
 ): Promise<RegisteredFacePart> {
   const existing = slot.parts.get(key);
   if (existing) return existing;
@@ -309,7 +322,7 @@ async function ensureSlotPart(
       throw new TypeError(`Invalid font binary for "${fontId}".`);
     }
     try {
-      const fontFace = await registerFace(fontId, slot.alias, buffer, weightDesc, style, unicodeRange);
+      const fontFace = await registerFace(fontId, slot.alias, buffer, weightDesc, style, unicodeRange, variationSettings);
       const dataUri = `data:${detected.mime};base64,${arrayBufferToBase64(buffer)}`;
       const part: RegisteredFacePart = {
         weightDesc,
@@ -338,6 +351,7 @@ async function loadBundledFont(
   requestedWeight: number,
   requestedStyle: 'normal' | 'italic',
   text: string,
+  axes: Record<string, number>,
 ): Promise<LoadedFont> {
   const faces = bundled[id];
   const styleFaces = faces.filter((f) => f.style === requestedStyle);
@@ -363,7 +377,9 @@ async function loadBundledFont(
     weightDesc = String(chosen.weight);
   }
 
-  const slot = getSlot(id, chosen.weight === 0 ? 0 : resolvedWeight, resolvedStyle);
+  const variation = catalogEntry ? coordinates(catalogEntry, axes)
+    .map(([tag, value]) => `"${tag}" ${value}`).join(', ') : '';
+  const slot = getSlot(id, chosen.weight === 0 ? 0 : resolvedWeight, resolvedStyle, variation);
   const part = await ensureSlotPart(
     id,
     slot,
@@ -374,12 +390,13 @@ async function loadBundledFont(
       style: resolvedStyle,
     }),
     chosen.url,
+    variation,
   );
 
   await awaitDocumentFontsLoad(slot.alias, resolvedWeight, resolvedStyle, text);
   return {
     family: slot.alias,
-    css: buildCssRule(slot.alias, part),
+    css: buildCssRule(slot.alias, part, variation),
     weight: resolvedWeight,
     style: resolvedStyle,
     dataUrl: part.dataUri,
@@ -426,14 +443,23 @@ async function loadGoogleFont(
   requestedWeight: number,
   requestedStyle: 'normal' | 'italic',
   text: string,
+  axes: Record<string, number>,
 ): Promise<LoadedFont> {
   const resolvedWeight = resolveGoogleWeight(entry, requestedWeight);
   const familyParam = encodeURIComponent(entry.name).replaceAll('%20', '+');
 
   let resolvedStyle: 'normal' | 'italic' = requestedStyle;
-  let cssUrl = resolvedStyle === 'italic'
-    ? `https://fonts.googleapis.com/css2?family=${familyParam}:ital,wght@1,${resolvedWeight}&display=swap`
-    : `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${resolvedWeight}&display=swap`;
+  const settings = coordinates(entry, axes);
+  const cssRequest = (italic: boolean) => {
+    const params = new Map<string, number>(settings);
+    params.set('wght', resolvedWeight);
+    if (italic) params.set('ital', 1);
+    // CSS2 orders lowercase registered tags before uppercase custom tags.
+    const tags = [...params.keys()].sort((a, b) =>
+      Number(/^[A-Z]/.test(a)) - Number(/^[A-Z]/.test(b)) || (a < b ? -1 : a > b ? 1 : 0));
+    return `https://fonts.googleapis.com/css2?family=${familyParam}:${tags.join(',')}@${tags.map(tag => params.get(tag)).join(',')}&display=swap`;
+  };
+  let cssUrl = cssRequest(resolvedStyle === 'italic');
 
   let faces: CachedFaceDescriptor[];
   try {
@@ -441,7 +467,7 @@ async function loadGoogleFont(
   } catch (err) {
     if (resolvedStyle === 'italic' && (err as { status?: number })?.status === 400) {
       resolvedStyle = 'normal';
-      cssUrl = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${resolvedWeight}&display=swap`;
+      cssUrl = cssRequest(false);
       faces = await getOrFetchCss(cssUrl, fetchGoogleCssFaces);
     } else {
       throw err;
@@ -450,7 +476,7 @@ async function loadGoogleFont(
 
   const matchedFaces = selectFacesForText(faces, text, resolvedStyle);
   const actualStyle = matchedFaces[0]?.style ?? resolvedStyle;
-  const slot = getSlot(entry.id, resolvedWeight, actualStyle);
+  const slot = getSlot(entry.id, resolvedWeight, actualStyle, cssUrl);
 
   const loadedParts = await Promise.all(
     matchedFaces.map((face) => ensureSlotPart(
@@ -485,6 +511,7 @@ export async function loadFont(
   weight = 400,
   style: 'normal' | 'italic' = 'normal',
   text = 'Aa',
+  axes: Record<string, number> = {},
 ): Promise<LoadedFont> {
   if (!id) {
     throw new Error('A font ID is required.');
@@ -494,7 +521,7 @@ export async function loadFont(
   const sampleText = text || 'Aa';
 
   if (bundled[id]?.length) {
-    return loadBundledFont(id, normalizedWeight, normalizedStyle, sampleText);
+    return loadBundledFont(id, normalizedWeight, normalizedStyle, sampleText, axes);
   }
 
   let localEntry = localEntries.find((e) => e.id === id);
@@ -512,7 +539,7 @@ export async function loadFont(
     throw new Error(`Unknown font "${id}".`);
   }
 
-  return loadGoogleFont(catalogEntry, normalizedWeight, normalizedStyle, sampleText);
+  return loadGoogleFont(catalogEntry, normalizedWeight, normalizedStyle, sampleText, axes);
 }
 
 export async function uploadFont(file: File): Promise<string> {

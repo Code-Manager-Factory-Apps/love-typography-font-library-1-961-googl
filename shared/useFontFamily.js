@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadFont } from './fonts.ts';
 
-export function useFontFamily(id, weight, style = 'normal', text = 'Aa') {
+export function useFontFamily(id, weight, style = 'normal', text = 'Aa', axes) {
   const [family, setFamily] = useState(null);
   const activeKeyRef = useRef('');
 
@@ -19,7 +19,7 @@ export function useFontFamily(id, weight, style = 'normal', text = 'Aa') {
       setFamily(null);
     }
 
-    loadFont(id, weight, style, text).then(
+    loadFont(id, weight, style, text, axes).then(
       (face) => {
         if (current) setFamily(face.family);
       },
@@ -31,7 +31,7 @@ export function useFontFamily(id, weight, style = 'normal', text = 'Aa') {
     return () => {
       current = false;
     };
-  }, [id, weight, style, text]);
+  }, [id, weight, style, text, axes]);
 
   return family;
 }

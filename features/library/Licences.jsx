@@ -10,7 +10,7 @@ const EXTERNAL_SOURCES = [
     name: 'Google Fonts',
     url: 'https://fonts.google.com/',
     status: 'Verified open-source catalog',
-    note: 'Open-source families (SIL OFL / Apache 2.0) loaded on demand by Love Typography.',
+    note: 'Open-source families (SIL OFL / Apache 2.0 / Ubuntu Font Licence) loaded on demand by Love Typography.',
     verified: true,
   },
   {

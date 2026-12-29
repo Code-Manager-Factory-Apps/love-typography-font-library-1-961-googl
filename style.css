@@ -197,7 +197,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 10px;
   border: 0;
   border-radius: 0;
@@ -222,7 +222,7 @@ textarea {
 .header-profile-link {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 10px;
   border: 1px solid var(--rule);
   font-size: 11px;
@@ -245,7 +245,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 10px;
   border: 1px solid var(--rule);
   border-radius: 0;
@@ -293,7 +293,7 @@ textarea {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
+  text-transform: none;
   text-decoration: none;
   color: var(--ink);
   border-top: 2px solid transparent;
