@@ -156,21 +156,24 @@ textarea {
 
 .site-header-inner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px 14px;
   min-height: 60px;
+  padding-block: 8px;
 }
 
 .brand-mark {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 900;
   letter-spacing: -0.03em;
   text-decoration: none;
   color: var(--ink);
+  white-space: nowrap;
 }
 
 .brand-mark span {
@@ -179,16 +182,71 @@ textarea {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+.side-switch {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--ink);
+}
+
+.side-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.side-switch-btn + .side-switch-btn {
+  border-left: 1px solid var(--ink);
+}
+
+.side-switch-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.header-profile-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink);
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.header-profile-link:hover,
+.header-profile-link[aria-current="page"] {
+  border-color: var(--ink);
+  color: var(--accent);
 }
 
 .launch-badge {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 0 12px;
+  min-height: 36px;
+  padding: 0 10px;
   border: 1px solid var(--rule);
   border-radius: 0;
   background: transparent;
@@ -220,7 +278,7 @@ textarea {
   left: 0;
   z-index: 100;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   border-top: 1px solid var(--ink);
   background: var(--paper);
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -271,9 +329,7 @@ textarea {
 .footer-top {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--rule);
+  gap: 10px;
 }
 
 .footer-note {
@@ -283,41 +339,60 @@ textarea {
   opacity: 0.85;
 }
 
-.footer-fonts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 8px 20px;
-  list-style: none;
-  margin: 20px 0 0;
-  padding: 0;
-}
-
-.footer-fonts li {
+.footer-links {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-block: 6px;
-  border-bottom: 1px solid var(--rule);
+  gap: 12px 24px;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
 }
 
-.footer-fonts a {
-  text-decoration: none;
-  transition: color 140ms ease;
-}
-
-.footer-fonts a:hover {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.footer-license {
-  font-size: 11px;
+.footer-fonts-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ink);
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  opacity: 0.78;
+  text-decoration: none;
+  color: var(--ink);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.footer-fonts-link:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--paper);
+}
+
+.footer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.footer-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.footer-nav a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Upgrade Dialog */
@@ -418,7 +493,20 @@ dialog#upgrade::backdrop {
   }
 
   .site-header-inner {
+    flex-wrap: nowrap;
     min-height: 68px;
+    padding-block: 0;
+  }
+
+  .brand-mark {
+    font-size: 18px;
+  }
+
+  .side-switch-btn,
+  .header-profile-link,
+  .launch-badge {
+    min-height: 44px;
+    padding-inline: 12px;
   }
 
   #nav {
