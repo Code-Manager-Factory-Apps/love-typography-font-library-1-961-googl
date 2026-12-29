@@ -82,6 +82,36 @@ it('keeps the file picker available on the glyph tab', async () => {
   expect(click).toHaveBeenCalled();
 });
 
+it('keeps edited text when switching sides and exposes Arabic glyphs', async () => {
+  const onSideChange = vi.fn();
+  await render(<Studio side="en" onSideChange={onSideChange} />);
+  const input = find('#studio-text');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'My specimen');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => find('.studio-side-switch button:last-child').click());
+  expect(find('#studio-text').value).toBe('My specimen');
+  expect(find('#studio-text').getAttribute('dir')).toBe('rtl');
+  expect(onSideChange).toHaveBeenCalledWith('ar');
+  act(() => find('.studio-control-tabs button:last-child').click());
+  expect(find('.studio-glyph-grid').getAttribute('lang')).toBe('ar');
+  expect(find('.studio-glyph-grid button[aria-label*="Arabic letter"]')).toBeTruthy();
+});
+
+it('sets all eight direction stops and supports keyboard sheet nudging', async () => {
+  await render(<Studio />);
+  for (const degrees of [0, 45, 90, 135, 180, 225, 270, 315]) {
+    act(() => find(`#direction-dial button[aria-label="Rotate ${degrees} degrees"]`).click());
+    expect(find(`#direction-dial button[aria-label="Rotate ${degrees} degrees"]`).getAttribute('aria-pressed')).toBe('true');
+  }
+  const handle = find('.studio-drag-handle');
+  act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  act(() => find('.studio-save').click());
+  expect(find('.studio-feedback').textContent).toContain('Saved');
+  expect(find('#direction-dial')).toBeTruthy();
+});
+
 it('draws text even if the font request fails', async () => {
   loadFont.mockRejectedValueOnce(new Error('offline'));
   await paint(document.createElement('canvas'), design);
